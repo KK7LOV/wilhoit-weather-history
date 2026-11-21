@@ -8,7 +8,6 @@ permissions:
   contents: write
 
 jobs:
-
   collect:
     runs-on: ubuntu-latest
     steps:
