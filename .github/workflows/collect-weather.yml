@@ -41,8 +41,23 @@ jobs:
             throw new Error(`Weather API returned HTTP ${response.status}`);
           }
 
-          const result = await response.json();
-          const observations = result.observations ?? [];
+          const raw = await response.text();
+
+if (!raw.trim()) {
+  throw new Error('Weather API returned an empty response');
+}
+
+let result;
+
+try {
+  result = JSON.parse(raw);
+} catch (error) {
+  throw new Error(
+    `Invalid JSON from Weather API: ${raw.slice(0, 300)}`
+  );
+}
+
+const observations = result.observations ?? [];
 
           if (!observations.length) {
             throw new Error('No observations returned');
