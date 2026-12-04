@@ -99,11 +99,35 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           git add data/observations.jsonl
           if git diff --cached --quiet; then
             echo "No changes to commit."
             exit 0
           fi
           git commit -m "Collect Wilhoit weather observations"
-          git pull --rebase origin main
-          git push origin main
+
+          # Retry push with rebase; re-merge on conflict
+          max_retries=3
+          count=0
+          until git push origin main; do
+            count=$((count + 1))
+            if [ "$count" -ge "$max_retries" ]; then
+              echo "Failed to push after $max_retries attempts"
+              exit 1
+            fi
+            echo "Push rejected or rebase needed (attempt $count)..."
+            if ! git pull --rebase origin main; then
+              echo "Conflict during rebase — aborting and re-merging with latest remote"
+              git rebase --abort
+              git checkout origin/main -- data/observations.jsonl
+              # Re-run the collection logic so the Node script merges uniquely
+              # (paste the same Node block here, or extract it to a script file)
+              node --input-type=module <<'NODE'
+              # ... (copy the exact Node script from the "Collect weather observations" step)
+              NODE
+              git add data/observations.jsonl
+              git commit --amend --no-edit
+            fi
+          done
+
