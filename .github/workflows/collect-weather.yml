@@ -112,6 +112,7 @@ jobs:
           console.log(`Saved ${records.size} unique observations.`);
           NODE
 
+   
       - name: Commit and safely push weather history
         run: |
           git config user.name "github-actions[bot]"
@@ -124,7 +125,6 @@ jobs:
 
             git fetch origin main
 
-            # Save the latest remote history separately.
             if git cat-file -e FETCH_HEAD:data/observations.jsonl 2>/dev/null; then
               git show FETCH_HEAD:data/observations.jsonl \
                 > /tmp/remote-observations.jsonl
@@ -132,7 +132,6 @@ jobs:
               : > /tmp/remote-observations.jsonl
             fi
 
-            # Merge remote and newly collected observations by timestamp.
             node --input-type=module <<'NODE'
             import fs from 'node:fs';
 
@@ -146,25 +145,13 @@ jobs:
             for (const file of files) {
               if (!fs.existsSync(file)) continue;
 
-              const lines = fs.readFileSync(file, 'utf8')
-                .split('\n')
-                .filter(Boolean);
-
-              for (const line of lines) {
+              for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
                 const item = JSON.parse(line);
-
-                const id = item.epoch ??
-                  item.obsTimeUtc ??
-                  item.obsTimeLocal ??
-                  JSON.stringify(item);
-
+                const id = item.epoch ?? item.obsTimeUtc ?? item.obsTimeLocal ?? JSON.stringify(item);
                 const key = String(id);
                 const previous = records.get(key);
 
-                records.set(
-                  key,
-                  previous ? { ...previous, ...item } : item
-                );
+                records.set(key, previous ? { ...previous, ...item } : item);
               }
             }
 
@@ -173,18 +160,10 @@ jobs:
               .map(item => JSON.stringify(item))
               .join('\n');
 
-            fs.writeFileSync(
-              'data/observations.jsonl',
-              output + '\n'
-            );
-
+            fs.writeFileSync('data/observations.jsonl', output + '\n');
             console.log(`Merged ${records.size} unique observations.`);
-            NODE
-
-            # Move the branch to the latest remote commit,
-            # preserving our merged working-tree file.
+          NODE
             git reset --mixed FETCH_HEAD
-
             git add data/observations.jsonl
 
             if git diff --cached --quiet; then
@@ -199,9 +178,10 @@ jobs:
               exit 0
             fi
 
-            echo "Push failed. Fetching latest history and retrying..."
+            echo "Push failed. Retrying..."
             sleep 2
           done
 
           echo "Failed to push after $max_retries attempts."
           exit 1
+
