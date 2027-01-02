@@ -133,6 +133,43 @@ jobs:
           max_retries=5
           KEEP=10
 
+          cat > /tmp/merge-recent.mjs <<'NODE'
+          import fs from 'node:fs';
+
+          const KEEP = 10;
+          const files = [
+            '/tmp/remote-recent.jsonl',
+            'data/recent.jsonl'
+          ];
+
+          const records = new Map();
+
+          for (const file of files) {
+            if (!fs.existsSync(file)) continue;
+
+            for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+              try {
+                const item = JSON.parse(line);
+                const id = item.epoch ?? item.obsTimeUtc ?? item.obsTimeLocal ?? JSON.stringify(item);
+                const key = String(id);
+                const previous = records.get(key);
+
+                records.set(key, previous ? { ...previous, ...item } : item);
+              } catch {}
+            }
+          }
+
+          const output = [...records.values()]
+            .sort((a, b) => (a.epoch ?? 0) - (b.epoch ?? 0))
+            .slice(-KEEP)
+            .map(item => JSON.stringify(item))
+            .join('\n');
+
+          fs.mkdirSync('data', { recursive: true });
+          fs.writeFileSync('data/recent.jsonl', output + '\n');
+          console.log(`Merged and kept last ${KEEP} unique observations.`);
+          NODE
+
           for attempt in $(seq 1 $max_retries); do
             echo "Push attempt $attempt of $max_retries"
 
@@ -144,42 +181,7 @@ jobs:
               : > /tmp/remote-recent.jsonl
             fi
 
-            node --input-type=module <<'NODE'
-            import fs from 'node:fs';
-
-            const KEEP = 10;
-            const files = [
-              '/tmp/remote-recent.jsonl',
-              'data/recent.jsonl'
-            ];
-
-            const records = new Map();
-
-            for (const file of files) {
-              if (!fs.existsSync(file)) continue;
-
-              for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
-                try {
-                  const item = JSON.parse(line);
-                  const id = item.epoch ?? item.obsTimeUtc ?? item.obsTimeLocal ?? JSON.stringify(item);
-                  const key = String(id);
-                  const previous = records.get(key);
-
-                  records.set(key, previous ? { ...previous, ...item } : item);
-                } catch {}
-              }
-            }
-
-            const output = [...records.values()]
-              .sort((a, b) => (a.epoch ?? 0) - (b.epoch ?? 0))
-              .slice(-KEEP)
-              .map(item => JSON.stringify(item))
-              .join('\n');
-
-            fs.mkdirSync('data', { recursive: true });
-            fs.writeFileSync('data/recent.jsonl', output + '\n');
-            console.log(`Merged and kept last ${KEEP} unique observations.`);
-            NODE
+            node /tmp/merge-recent.mjs
 
             git reset --mixed FETCH_HEAD
             git add data/recent.jsonl
