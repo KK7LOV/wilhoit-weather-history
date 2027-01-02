@@ -23,6 +23,7 @@ jobs:
           fetch-depth: 0
 
       - name: Collect current weather
+        id: collect
         env:
           WU_API_KEY: ${{ secrets.WU_API_KEY }}
         run: |
@@ -44,6 +45,16 @@ jobs:
 
           const response = await fetch(url);
 
+          function skip(reason) {
+            console.log(`Skipping this run: ${reason}`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'skip=true\n');
+            process.exit(0);
+          }
+
+          if (response.status === 204) {
+            skip('station returned no current observation (HTTP 204, likely offline)');
+          }
+
           if (!response.ok) {
             throw new Error(`Weather API returned HTTP ${response.status}`);
           }
@@ -51,7 +62,7 @@ jobs:
           const raw = await response.text();
 
           if (!raw.trim()) {
-            throw new Error('Weather API returned an empty response');
+            skip('Weather API returned an empty response');
           }
 
           let result;
@@ -65,7 +76,7 @@ jobs:
           const observations = result.observations ?? [];
 
           if (!observations.length) {
-            throw new Error('No current observation returned');
+            skip('no current observation returned');
           }
 
           fs.mkdirSync('data', { recursive: true });
@@ -114,6 +125,7 @@ jobs:
           NODE
 
       - name: Commit and safely push recent weather
+        if: steps.collect.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
