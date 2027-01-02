@@ -1,0 +1,192 @@
+name: Collect Wilhoit Weather
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wilhoit-weather
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Collect current weather
+        env:
+          WU_API_KEY: ${{ secrets.WU_API_KEY }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+
+          const key = process.env.WU_API_KEY;
+          if (!key) throw new Error('WU_API_KEY secret is missing');
+
+          const url = new URL(
+            'https://api.weather.com/v2/pws/observations/current'
+          );
+
+          url.searchParams.set('stationId', 'KAZKIRKL18');
+          url.searchParams.set('format', 'json');
+          url.searchParams.set('units', 'e');
+          url.searchParams.set('numericPrecision', 'decimal');
+          url.searchParams.set('apiKey', key);
+
+          const response = await fetch(url);
+
+          if (!response.ok) {
+            throw new Error(`Weather API returned HTTP ${response.status}`);
+          }
+
+          const raw = await response.text();
+
+          if (!raw.trim()) {
+            throw new Error('Weather API returned an empty response');
+          }
+
+          let result;
+
+          try {
+            result = JSON.parse(raw);
+          } catch {
+            throw new Error(`Invalid Weather API JSON: ${raw.slice(0, 300)}`);
+          }
+
+          const observations = result.observations ?? [];
+
+          if (!observations.length) {
+            throw new Error('No current observation returned');
+          }
+
+          fs.mkdirSync('data', { recursive: true });
+
+          const file = 'data/recent.jsonl';
+          const KEEP = 10;
+
+          const existing = fs.existsSync(file)
+            ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)
+            : [];
+
+          const records = new Map();
+
+          function add(item) {
+            const id = item.epoch ??
+              item.obsTimeUtc ??
+              item.obsTimeLocal ??
+              JSON.stringify(item);
+
+            const key = String(id);
+            const previous = records.get(key);
+
+            records.set(
+              key,
+              previous ? { ...previous, ...item } : item
+            );
+          }
+
+          for (const line of existing) {
+            try { add(JSON.parse(line)); } catch {}
+          }
+
+          for (const item of observations) {
+            add(item);
+          }
+
+          const output = [...records.values()]
+            .sort((a, b) => (a.epoch ?? 0) - (b.epoch ?? 0))
+            .slice(-KEEP)
+            .map(item => JSON.stringify(item))
+            .join('\n');
+
+          fs.writeFileSync(file, output + '\n');
+
+          console.log(`Saved ${Math.min(records.size, KEEP)} recent observations (kept last ${KEEP}).`);
+          NODE
+
+      - name: Commit and safely push recent weather
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          max_retries=5
+          KEEP=10
+
+          for attempt in $(seq 1 $max_retries); do
+            echo "Push attempt $attempt of $max_retries"
+
+            git fetch origin main
+
+            if git cat-file -e FETCH_HEAD:data/recent.jsonl 2>/dev/null; then
+              git show FETCH_HEAD:data/recent.jsonl > /tmp/remote-recent.jsonl
+            else
+              : > /tmp/remote-recent.jsonl
+            fi
+
+            node --input-type=module <<'NODE'
+            import fs from 'node:fs';
+
+            const KEEP = 10;
+            const files = [
+              '/tmp/remote-recent.jsonl',
+              'data/recent.jsonl'
+            ];
+
+            const records = new Map();
+
+            for (const file of files) {
+              if (!fs.existsSync(file)) continue;
+
+              for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+                try {
+                  const item = JSON.parse(line);
+                  const id = item.epoch ?? item.obsTimeUtc ?? item.obsTimeLocal ?? JSON.stringify(item);
+                  const key = String(id);
+                  const previous = records.get(key);
+
+                  records.set(key, previous ? { ...previous, ...item } : item);
+                } catch {}
+              }
+            }
+
+            const output = [...records.values()]
+              .sort((a, b) => (a.epoch ?? 0) - (b.epoch ?? 0))
+              .slice(-KEEP)
+              .map(item => JSON.stringify(item))
+              .join('\n');
+
+            fs.mkdirSync('data', { recursive: true });
+            fs.writeFileSync('data/recent.jsonl', output + '\n');
+            console.log(`Merged and kept last ${KEEP} unique observations.`);
+            NODE
+
+            git reset --mixed FETCH_HEAD
+            git add data/recent.jsonl
+
+            if git diff --cached --quiet; then
+              echo "No new weather data to commit."
+              exit 0
+            fi
+
+            git commit -m "Update recent Wilhoit weather (last 10)"
+
+            if git push origin HEAD:main; then
+              echo "Recent weather successfully updated."
+              exit 0
+            fi
+
+            echo "Push failed. Retrying..."
+            sleep 2
+          done
+
+          echo "Failed to push after $max_retries attempts."
+          exit 1
