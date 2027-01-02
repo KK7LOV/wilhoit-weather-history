@@ -36,7 +36,7 @@ jobs:
             'https://api.weather.com/v2/pws/observations/current'
           );
 
-          url.searchParams.set('stationId', 'KAZKIRKL34');
+          url.searchParams.set('stationId', 'KAZKIRKL18');
           url.searchParams.set('format', 'json');
           url.searchParams.set('units', 'e');
           url.searchParams.set('numericPrecision', 'decimal');
